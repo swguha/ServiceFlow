@@ -1,0 +1,6 @@
+@ServiceFlow.Web_HostAddress = http://localhost:5017
+
+GET {{ServiceFlow.Web_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
