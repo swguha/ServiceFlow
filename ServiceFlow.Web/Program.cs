@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides; // Required for Forwarded Headers
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using ServiceFlow.Application.Interfaces;
@@ -11,12 +12,20 @@ using System.Text;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Database Configuration (Supabase/Postgres)
+// --- 1. SPREAD HEADERS CONFIGURATION (Crucial for Cloud/Render) ---
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+// 2. Database Configuration (Supabase/Postgres)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
 
-// 2. JWT Authentication Setup
+// 3. JWT Authentication Setup
 builder.Services.AddAuthentication(options =>
 {
     options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -37,20 +46,12 @@ builder.Services.AddAuthentication(options =>
     };
 });
 
-// 3. Authorization Policies (Optional but good for RBAC)
-builder.Services.AddAuthorization();
-
-// 4. Dependency Injection (DI)
-// Repositories
+// 4. Dependency Injection
 builder.Services.AddScoped<IUserRepository, UserRepository>();
 builder.Services.AddScoped<IBookingRepository, BookingRepository>();
 builder.Services.AddScoped<IServiceRepository, ServiceRepository>();
 builder.Services.AddScoped<IServiceProviderRepository, ServiceProviderRepository>();
 builder.Services.AddScoped<ILocationRepository, LocationRepository>();
-
-
-
-// Services
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<BookingService>();
@@ -66,7 +67,7 @@ builder.Services.AddCors(options =>
     options.AddPolicy("AllowReactApp",
         policy =>
         {
-            policy.WithOrigins("http://localhost:3000") // Your React URL
+            policy.WithOrigins("http://localhost:3000")
                   .AllowAnyHeader()
                   .AllowAnyMethod();
         });
@@ -74,22 +75,37 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// 5. Configure Middleware Pipeline
+// --- 5. MIDDLEWARE PIPELINE ADJUSTMENTS ---
+
+// Apply Forwarded Headers first
+app.UseForwardedHeaders();
+
+// ENABLE SWAGGER FOR ALL ENVIRONMENTS (Including Production/Render)
+// Removed the 'if (app.Environment.IsDevelopment())' check
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+    c.SwaggerEndpoint("/swagger/v1/swagger.json", "ServiceFlow API V1");
+    c.RoutePrefix = "swagger"; // This ensures it lives at /swagger
+});
+
+// Only use HttpsRedirection locally to avoid the "Failed to determine https port" error on Render
 if (app.Environment.IsDevelopment())
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    app.UseHttpsRedirection();
 }
 
-app.UseHttpsRedirection();
 app.UseRouting();
-
 app.UseCors("AllowReactApp");
-
-// IMPORTANT: Authentication must come BEFORE Authorization
 app.UseAuthentication();
 app.UseAuthorization();
-
 app.MapControllers();
+
+// Optional: Add a root redirect so hitting the base URL doesn't show a 404
+app.MapGet("/", context =>
+{
+    context.Response.Redirect("/swagger");
+    return Task.CompletedTask;
+});
 
 app.Run();
